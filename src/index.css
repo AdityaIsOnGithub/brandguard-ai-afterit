@@ -1,1 +1,51 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Newsreader", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --bg-canvas: #F3EBD0;
+  --bg-paper: #FAF6EA;
+  --bg-inset: #EDE3C3;
+  --forest: #2F4A3A;
+  --forest-hover: #243A2D;
+  --ink: #1A2820;
+  --ink-muted: #526358;
+  --border-hairline: rgba(47, 74, 58, 0.14);
+  --border-strong: rgba(47, 74, 58, 0.28);
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: #2F4A3A;
+    color: #F3EBD0;
+  }
+}
+
+.ui-transition {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-ui);
+}
+
+.ui-enter {
+  transition-property: width, opacity, transform;
+  transition-duration: 380ms;
+  transition-timing-function: var(--ease-ui);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

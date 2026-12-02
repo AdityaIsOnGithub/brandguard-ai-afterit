@@ -10,13 +10,7 @@ import {
   Download,
   Plus,
   X,
-  Trash2,
   ArrowRight,
-  Clock,
-  FileText,
-  Sparkles,
-  Eye,
-  Edit3,
   Upload,
   Printer,
   Paperclip
@@ -154,8 +148,8 @@ function getGeminiApiKey() {
   }
 }
 
-async function fetchWithBackoff(url, options, maxRetries = 3, timeoutMs = 45000) {
-  let delay = 1000;
+async function fetchWithBackoff(url, options, maxRetries = 2, timeoutMs = 20000) {
+  let delay = 800;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -178,6 +172,7 @@ async function fetchWithBackoff(url, options, maxRetries = 3, timeoutMs = 45000)
     }
   }
 }
+
 async function runGeminiAudit({ copy, guidelines, pdfAttachment }) {
   const apiKey = getGeminiApiKey();
   if (!apiKey) throw new Error('Missing Gemini API key');
@@ -227,7 +222,7 @@ ${copy ? `ADDITIONAL COPY TO AUDIT:\n"""\n${copy}\n"""` : 'No additional text co
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     },
-    3
+    2
   );
 
   const result = await response.json();
@@ -265,6 +260,12 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function formatSeverityLabel(severity) {
+  if (severity === 'HIGH') return 'High';
+  if (severity === 'MEDIUM') return 'Medium';
+  return 'Low';
 }
 
 function runLocalRuleAudit({ copy, guidelines, pdfAttachment }) {
@@ -412,7 +413,7 @@ function runLocalRuleAudit({ copy, guidelines, pdfAttachment }) {
       : `Identified ${violations.length} compliance ${violations.length === 1 ? 'issue' : 'issues'} (${highCount} high-risk) affecting ${guidelines.presetLabel} policy adherence.`;
 
   const finalSummary = pdfAttachment
-    ? `${summary} (Note: Attached PDF "${pdfAttachment.name}" was skipped in local fallback mode; live Gemini API is required for native PDF parsing.)`
+    ? `${summary} (Attached PDF "${pdfAttachment.name}" was skipped in local fallback mode; connect Gemini API for native PDF parsing.)`
     : summary;
 
   return {
@@ -471,24 +472,24 @@ function getScoreStatus(score, violations = []) {
   if (score >= 82 && highCount === 0) {
     return {
       label: 'Compliant',
-      badgeClass: 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]',
-      barClass: 'bg-[#166534]',
-      textClass: 'text-[#166534]'
+      darkBadge: 'bg-[#F3EBD0]/15 text-[#F3EBD0] border-[#F3EBD0]/30',
+      lightBadge: 'bg-[#E6EFE9] text-[#2F4A3A] border-[#2F4A3A]/20',
+      darkBar: 'bg-[#F3EBD0]'
     };
   }
   if (score >= 55 && highCount <= 1) {
     return {
-      label: 'Review Needed',
-      badgeClass: 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]',
-      barClass: 'bg-[#92400E]',
-      textClass: 'text-[#92400E]'
+      label: 'Review needed',
+      darkBadge: 'bg-[#E8C170]/15 text-[#F5D793] border-[#E8C170]/35',
+      lightBadge: 'bg-[#FBF2DF] text-[#9A5B13] border-[#9A5B13]/25',
+      darkBar: 'bg-[#E8C170]'
     };
   }
   return {
-    label: 'High Risk',
-    badgeClass: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]',
-    barClass: 'bg-[#991B1B]',
-    textClass: 'text-[#991B1B]'
+    label: 'High risk',
+    darkBadge: 'bg-[#E38B7B]/18 text-[#FFD6CE] border-[#E38B7B]/40',
+    lightBadge: 'bg-[#F9EAE6] text-[#A63A2B] border-[#A63A2B]/25',
+    darkBar: 'bg-[#E38B7B]'
   };
 }
 
@@ -504,7 +505,7 @@ export default function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   const [draftCopy, setDraftCopy] = useState(BRAND_PRESETS.fintech.highRiskDraft);
-  const [editorMode, setEditorMode] = useState('split'); // 'split' | 'edit' | 'highlight'
+  const [focusHighlight, setFocusHighlight] = useState(false);
   const [pdfAttachment, setPdfAttachment] = useState(null);
   const [isDraggingPdf, setIsDraggingPdf] = useState(false);
 
@@ -591,7 +592,7 @@ export default function App() {
           size: file.size,
           base64
         });
-        triggerToast(`Attached ${file.name} for compliance audit`);
+        triggerToast(`Attached ${file.name}`);
       };
       reader.onerror = () => {
         triggerToast('Could not read the selected PDF file.');
@@ -689,6 +690,7 @@ export default function App() {
   const handleApplyRewrite = () => {
     if (!currentAudit?.compliantRewrite) return;
     setDraftCopy(currentAudit.compliantRewrite);
+    setFocusHighlight(false);
     triggerToast('Applied rewrite to editor — run audit to verify');
   };
 
@@ -742,7 +744,7 @@ ${currentAudit.compliantRewrite}
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    triggerToast('Downloaded compliance report (.md)');
+    triggerToast('Downloaded report (.md)');
   };
 
   const handleExportPdf = () => {
@@ -754,21 +756,21 @@ ${currentAudit.compliantRewrite}
 
     const violationsRows =
       currentAudit.violations.length === 0
-        ? `<tr><td colspan="4" style="padding:14px;text-align:center;color:#166534;background:#F0FDF4;">No compliance violations detected. Copy is ready for publication.</td></tr>`
+        ? `<tr><td colspan="4" style="padding:16px;text-align:center;color:#2F4A3A;background:#E6EFE9;">No compliance violations detected. Copy is ready for publication.</td></tr>`
         : currentAudit.violations
             .map((v, i) => {
               const sevColor =
                 v.severity === 'HIGH'
-                  ? 'background:#FEF2F2;color:#991B1B;border:1px solid #FECACA;'
+                  ? 'background:#F9EAE6;color:#A63A2B;border:1px solid rgba(166,58,43,0.25);'
                   : v.severity === 'MEDIUM'
-                  ? 'background:#FFFBEB;color:#92400E;border:1px solid #FDE68A;'
-                  : 'background:#F1F5F9;color:#475569;border:1px solid #E2E8F0;';
+                  ? 'background:#FBF2DF;color:#9A5B13;border:1px solid rgba(154,91,19,0.25);'
+                  : 'background:#EDE3C3;color:#526358;border:1px solid rgba(47,74,58,0.16);';
               return `
                 <tr>
-                  <td style="padding:10px 12px;border-bottom:1px solid #E2E8F0;font-family:monospace;font-size:12px;">${i + 1}</td>
-                  <td style="padding:10px 12px;border-bottom:1px solid #E2E8F0;"><span style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;${sevColor}">${escapeHtml(v.severity)}</span></td>
-                  <td style="padding:10px 12px;border-bottom:1px solid #E2E8F0;font-family:monospace;font-size:12px;font-weight:600;">${escapeHtml(v.phrase)}<div style="font-family:sans-serif;font-weight:400;font-size:11px;color:#475569;margin-top:2px;">${escapeHtml(v.category)}</div></td>
-                  <td style="padding:10px 12px;border-bottom:1px solid #E2E8F0;font-size:12px;color:#334155;line-height:1.5;">${escapeHtml(v.reason)}</td>
+                  <td style="padding:12px;border-bottom:1px solid rgba(47,74,58,0.12);font-family:monospace;font-size:12px;">${i + 1}</td>
+                  <td style="padding:12px;border-bottom:1px solid rgba(47,74,58,0.12);"><span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:500;${sevColor}">${escapeHtml(formatSeverityLabel(v.severity))}</span></td>
+                  <td style="padding:12px;border-bottom:1px solid rgba(47,74,58,0.12);font-family:monospace;font-size:12px;font-weight:500;">${escapeHtml(v.phrase)}<div style="font-family:sans-serif;font-weight:400;font-size:11px;color:#526358;margin-top:4px;">${escapeHtml(v.category)}</div></td>
+                  <td style="padding:12px;border-bottom:1px solid rgba(47,74,58,0.12);font-size:12px;color:#1A2820;line-height:1.5;">${escapeHtml(v.reason)}</td>
                 </tr>`;
             })
             .join('');
@@ -780,28 +782,27 @@ ${currentAudit.compliantRewrite}
   <title>BrandGuard AI — Compliance Audit Report</title>
   <style>
     * { box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0F172A; background: #FFFFFF; margin: 0; padding: 36px; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0F766E; padding-bottom: 16px; margin-bottom: 24px; }
-    .brand { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
-    .brand span { color: #0F766E; }
-    .meta { font-size: 12px; color: #475569; text-align: right; line-height: 1.6; }
-    .scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 24px; }
-    .score-box { border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px 16px; background: #F8F9FA; }
-    .score-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; font-weight: 600; }
-    .score-val { font-size: 28px; font-weight: 700; font-family: monospace; margin-top: 4px; color: #0F172A; }
-    .summary { background: #F8F9FA; border-left: 3px solid #0F766E; padding: 12px 16px; font-size: 13px; color: #334155; line-height: 1.6; margin-bottom: 24px; }
-    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #0F172A; margin: 24px 0 10px; }
-    table { width: 100%; border-collapse: collapse; border: 1px solid #E2E8F0; border-radius: 8px; overflow: hidden; }
-    th { text-align: left; background: #F8F9FA; padding: 10px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; border-bottom: 1px solid #E2E8F0; }
-    .rewrite { background: #F8F9FA; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; font-size: 13px; line-height: 1.65; white-space: pre-wrap; color: #0F172A; }
-    @media print { body { padding: 18px; } .score-box, .summary, .rewrite, th { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+    body { font-family: "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif; color: #1A2820; background: #FAF6EA; margin: 0; padding: 32px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #2F4A3A; padding-bottom: 16px; margin-bottom: 24px; }
+    .brand { font-family: "Newsreader", Georgia, serif; font-size: 24px; font-weight: 500; color: #2F4A3A; }
+    .meta { font-size: 12px; color: #526358; text-align: right; line-height: 1.6; }
+    .scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 24px; }
+    .score-box { border: 1px solid rgba(47,74,58,0.16); border-radius: 12px; padding: 16px; background: #2F4A3A; color: #F3EBD0; }
+    .score-label { font-size: 12px; opacity: 0.78; }
+    .score-val { font-size: 28px; font-weight: 400; font-family: "Newsreader", Georgia, serif; margin-top: 4px; }
+    .summary { background: #F3EBD0; border-left: 3px solid #2F4A3A; padding: 12px 16px; font-size: 13px; color: #1A2820; line-height: 1.6; margin-bottom: 24px; }
+    h2 { font-family: "Newsreader", Georgia, serif; font-size: 18px; font-weight: 500; color: #2F4A3A; margin: 24px 0 12px; }
+    table { width: 100%; border-collapse: collapse; border: 1px solid rgba(47,74,58,0.16); border-radius: 8px; overflow: hidden; background: #FFFFFF; }
+    th { text-align: left; background: #F3EBD0; padding: 12px; font-size: 12px; font-weight: 500; color: #2F4A3A; border-bottom: 1px solid rgba(47,74,58,0.16); }
+    .rewrite { background: #F3EBD0; border: 1px solid rgba(47,74,58,0.16); border-radius: 8px; padding: 16px; font-size: 13px; line-height: 1.65; white-space: pre-wrap; color: #1A2820; }
+    @media print { body { padding: 16px; } .score-box, .summary, .rewrite, th { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   </style>
 </head>
 <body>
   <div class="header">
     <div>
-      <div class="brand">BrandGuard <span>AI</span></div>
-      <div style="font-size:12px;color:#475569;margin-top:4px;">Executive Compliance Audit Report &middot; <strong>${escapeHtml(status.label)}</strong></div>
+      <div class="brand">BrandGuard AI</div>
+      <div style="font-size:12px;color:#526358;margin-top:4px;">Compliance Audit Report &middot; <strong>${escapeHtml(status.label)}</strong></div>
     </div>
     <div class="meta">
       <div><strong>Profile:</strong> ${escapeHtml(currentAudit.guidelinesSnapshot.presetLabel)}</div>
@@ -812,27 +813,27 @@ ${currentAudit.compliantRewrite}
   </div>
 
   <div class="scores">
-    <div class="score-box"><div class="score-label">Overall Compliance</div><div class="score-val">${currentAudit.overallScore} / 100</div></div>
-    <div class="score-box"><div class="score-label">Tone Alignment</div><div class="score-val">${currentAudit.toneScore}%</div></div>
-    <div class="score-box"><div class="score-label">Legal Safety</div><div class="score-val">${currentAudit.legalScore}%</div></div>
+    <div class="score-box"><div class="score-label">Overall compliance</div><div class="score-val">${currentAudit.overallScore} / 100</div></div>
+    <div class="score-box"><div class="score-label">Tone alignment</div><div class="score-val">${currentAudit.toneScore}%</div></div>
+    <div class="score-box"><div class="score-label">Legal safety</div><div class="score-val">${currentAudit.legalScore}%</div></div>
   </div>
 
   <div class="summary">${escapeHtml(currentAudit.summary)}</div>
 
-  <h2>Flagged Violations (${currentAudit.violations.length})</h2>
+  <h2>Flagged violations (${currentAudit.violations.length})</h2>
   <table>
     <thead>
       <tr>
         <th style="width:40px;">#</th>
-        <th style="width:90px;">Severity</th>
-        <th style="width:220px;">Phrase &amp; Category</th>
-        <th>Compliance Guidance</th>
+        <th style="width:96px;">Severity</th>
+        <th style="width:220px;">Phrase &amp; category</th>
+        <th>Compliance guidance</th>
       </tr>
     </thead>
     <tbody>${violationsRows}</tbody>
   </table>
 
-  <h2>Compliant Rewrite</h2>
+  <h2>Compliant rewrite</h2>
   <div class="rewrite">${escapeHtml(currentAudit.compliantRewrite)}</div>
 </body>
 </html>`;
@@ -861,47 +862,48 @@ ${currentAudit.compliantRewrite}
     : null;
 
   const getSeverityBadge = (severity) => {
-    if (severity === 'HIGH') return 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]';
-    if (severity === 'MEDIUM') return 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]';
-    return 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]';
+    if (severity === 'HIGH') return 'bg-[#F9EAE6] text-[#A63A2B] border-[#A63A2B]/25';
+    if (severity === 'MEDIUM') return 'bg-[#FBF2DF] text-[#9A5B13] border-[#9A5B13]/25';
+    return 'bg-[#EDE3C3] text-[#526358] border-[rgba(47,74,58,0.16)]';
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] text-[#0F172A] font-sans flex flex-col">
+    <div className="min-h-screen bg-[#F3EBD0] text-[#1A2820] font-sans flex flex-col">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E293B] text-white text-xs font-medium shadow-lg">
-          <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-lg bg-[#2F4A3A] text-[#F3EBD0] text-xs font-medium border border-[#F3EBD0]/15">
+          <CheckCircle2 className="w-4 h-4 text-[#F3EBD0] shrink-0" strokeWidth={1.75} />
           <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* 1. SLIM TOP NAVIGATION BAR */}
-      <header className="sticky top-0 z-30 bg-white border-b border-[#E2E8F0]">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Wordmark & Sidebar Toggle */}
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-30 bg-[#FAF6EA]/95 backdrop-blur-xs border-b border-[rgba(47,74,58,0.14)]">
+        <div className="max-w-[1520px] mx-auto px-4 sm:px-6 min-h-16 py-2 flex flex-wrap items-center justify-between gap-4">
+          {/* Left: Sidebar Toggle & Editorial Wordmark */}
           <div className="flex items-center gap-3">
             <button
               onClick={() => setIsSidebarOpen((prev) => !prev)}
-              className="p-1.5 rounded-md border border-[#E2E8F0] text-[#475569] hover:text-[#0F172A] hover:bg-[#F8F9FA] transition-colors"
+              className="p-2 rounded-lg border border-[rgba(47,74,58,0.16)] text-[#2F4A3A] hover:bg-[#F3EBD0] ui-transition cursor-pointer"
               title="Toggle Policy Inspector"
+              aria-label="Toggle Policy Inspector"
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
             </button>
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-md bg-[#0F766E] flex items-center justify-center text-white">
-                <ShieldCheck className="w-4 h-4" />
+              <div className="w-7 h-7 rounded bg-[#2F4A3A] flex items-center justify-center text-[#F3EBD0]">
+                <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
               </div>
-              <span className="font-semibold tracking-tight text-[#0F172A] text-base">
-                BrandGuard <span className="text-[#0F766E]">AI</span>
+              <span className="font-serif font-medium tracking-tight text-[#1A2820] text-xl leading-none">
+                BrandGuard <span className="italic text-[#2F4A3A]">AI</span>
               </span>
             </div>
           </div>
 
-          {/* Center: Segmented Industry Preset Switcher */}
+          {/* Center: Industry Preset Switcher */}
           <nav
             aria-label="Industry compliance presets"
-            className="flex items-center bg-[#F8F9FA] p-1 rounded-lg border border-[#E2E8F0]"
+            className="flex items-center bg-[#F3EBD0] p-1 rounded-lg border border-[rgba(47,74,58,0.14)] gap-1"
           >
             {Object.values(BRAND_PRESETS).map((preset) => {
               const isActive = preset.id === activePresetId;
@@ -909,10 +911,10 @@ ${currentAudit.compliantRewrite}
                 <button
                   key={preset.id}
                   onClick={() => handleSelectPreset(preset.id)}
-                  className={`px-3 py-1 rounded-md text-xs font-medium transition-all ${
+                  className={`px-3 py-1.5 rounded text-xs font-medium ui-transition cursor-pointer ${
                     isActive
-                      ? 'bg-white text-[#0F766E] shadow-xs border border-[#E2E8F0]'
-                      : 'text-[#475569] hover:text-[#0F172A] border border-transparent'
+                      ? 'bg-[#2F4A3A] text-[#F3EBD0]'
+                      : 'text-[#526358] hover:text-[#1A2820]'
                   }`}
                 >
                   {preset.label}
@@ -921,18 +923,18 @@ ${currentAudit.compliantRewrite}
             })}
           </nav>
 
-          {/* Right: Engine Status Pill & Export .md */}
-          <div className="flex items-center gap-2.5">
+          {/* Right: Engine Status & Export */}
+          <div className="flex items-center gap-3">
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
+              className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded text-xs font-medium border ${
                 engineMode === 'gemini'
-                  ? 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]'
-                  : 'bg-[#F8F9FA] text-[#475569] border-[#E2E8F0]'
+                  ? 'bg-[#E6EFE9] text-[#2F4A3A] border-[#2F4A3A]/25'
+                  : 'bg-[#F3EBD0] text-[#526358] border-[rgba(47,74,58,0.16)]'
               }`}
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  engineMode === 'gemini' ? 'bg-[#166534]' : 'bg-[#64748B]'
+                className={`w-1.5 h-1.5 rounded-xs ${
+                  engineMode === 'gemini' ? 'bg-[#2F4A3A]' : 'bg-[#7A8A7F]'
                 }`}
               />
               {engineMode === 'gemini' ? 'Gemini Flash Live' : 'Local Rule Engine'}
@@ -941,39 +943,39 @@ ${currentAudit.compliantRewrite}
             <button
               onClick={handleExportMarkdown}
               disabled={!currentAudit}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-[#F8F9FA] disabled:opacity-40 border border-[#E2E8F0] text-[#0F172A] transition-colors"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#FAF6EA] hover:bg-[#F3EBD0] disabled:opacity-40 border border-[rgba(47,74,58,0.2)] text-[#1A2820] ui-transition cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 text-[#475569]" />
-              <span>Export Report (.md)</span>
+              <Download className="w-3.5 h-3.5 text-[#2F4A3A]" strokeWidth={1.75} />
+              <span>Export .md</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* ENTERPRISE 3-PANE WORKBENCH */}
-      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-6">
+      {/* 3-Pane Editorial Workbench */}
+      <main className="flex-1 max-w-[1520px] w-full mx-auto px-4 sm:px-6 py-6">
         <div className="flex flex-col lg:flex-row gap-6 items-start">
-          {/* 2. LEFT SIDEBAR: POLICY & GUIDELINES INSPECTOR (~280px) */}
+          {/* Left Rail: Quiet Policy Inspector */}
           {isSidebarOpen && (
-            <aside className="w-full lg:w-[280px] shrink-0 bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-5">
-              <div className="pb-3 border-b border-[#E2E8F0]">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
-                  Policy Inspector
+            <aside className="w-full lg:w-[272px] shrink-0 bg-[#FAF6EA]/85 border border-[rgba(47,74,58,0.14)] rounded-xl p-4 space-y-6">
+              <div className="pb-3 border-b border-[rgba(47,74,58,0.12)]">
+                <h2 className="font-serif text-lg font-medium text-[#1A2820]">
+                  Policy inspector
                 </h2>
-                <p className="text-xs text-[#475569] mt-1">{activePreset.framework}</p>
+                <p className="text-xs text-[#526358] mt-1">{activePreset.framework}</p>
               </div>
 
               {/* Target Brand Voice */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-[#0F172A]">
-                  Target Brand Voice
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[#2F4A3A]">
+                  Target brand voice
                 </label>
                 <select
                   value={VOICE_OPTIONS.includes(brandVoice) ? brandVoice : '__custom'}
                   onChange={(e) => {
                     if (e.target.value !== '__custom') setBrandVoice(e.target.value);
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-md bg-[#F8F9FA] border border-[#E2E8F0] text-xs text-[#0F172A] focus:outline-none focus:border-[#0F766E]"
+                  className="w-full px-3 py-2 rounded-lg bg-[#F3EBD0]/70 border border-[rgba(47,74,58,0.16)] text-xs text-[#1A2820] focus:outline-none focus:border-[#2F4A3A] ui-transition"
                 >
                   {VOICE_OPTIONS.map((v) => (
                     <option key={v} value={v}>
@@ -989,39 +991,39 @@ ${currentAudit.compliantRewrite}
                   value={brandVoice}
                   onChange={(e) => setBrandVoice(e.target.value)}
                   placeholder="Custom brand voice..."
-                  className="w-full px-2.5 py-1.5 rounded-md bg-white border border-[#E2E8F0] text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0F766E]"
+                  className="w-full px-3 py-2 rounded-lg bg-[#FAF6EA] border border-[rgba(47,74,58,0.16)] text-xs text-[#1A2820] placeholder:text-[#7A8A7F] focus:outline-none focus:border-[#2F4A3A] ui-transition"
                 />
               </div>
 
-              {/* Editable Banned Phrases */}
+              {/* Banned Phrases */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-[#0F172A]">Banned Phrases</label>
-                  <span className="text-[11px] font-mono text-[#475569]">
+                  <label className="text-xs font-medium text-[#2F4A3A]">Banned phrases</label>
+                  <span className="text-xs font-mono tabular-nums text-[#526358]">
                     {bannedPhrases.length}
                   </span>
                 </div>
-                <form onSubmit={handleAddBanned} className="flex gap-1.5">
+                <form onSubmit={handleAddBanned} className="flex gap-2">
                   <input
                     type="text"
                     value={newBannedInput}
                     onChange={(e) => setNewBannedInput(e.target.value)}
                     placeholder="Add phrase + Enter"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md bg-white border border-[#E2E8F0] text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0F766E]"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#FAF6EA] border border-[rgba(47,74,58,0.16)] text-xs text-[#1A2820] placeholder:text-[#7A8A7F] focus:outline-none focus:border-[#2F4A3A] ui-transition"
                   />
                   <button
                     type="submit"
-                    className="px-2 py-1.5 rounded-md bg-[#F8F9FA] hover:bg-[#E2E8F0]/60 border border-[#E2E8F0] text-[#0F172A]"
+                    className="px-2 py-2 rounded-lg bg-[#F3EBD0] hover:bg-[#E7DCBA] border border-[rgba(47,74,58,0.16)] text-[#2F4A3A] ui-transition cursor-pointer"
                     title="Add banned phrase"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-4 h-4" strokeWidth={1.75} />
                   </button>
                 </form>
-                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pt-0.5">
+                <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pt-1">
                   {bannedPhrases.map((phrase) => (
                     <span
                       key={phrase}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#F9EAE6] border border-[#A63A2B]/25 text-[#A63A2B] text-xs"
                     >
                       <span>{phrase}</span>
                       <button
@@ -1029,50 +1031,50 @@ ${currentAudit.compliantRewrite}
                         onClick={() =>
                           setBannedPhrases((prev) => prev.filter((p) => p !== phrase))
                         }
-                        className="hover:opacity-70"
+                        className="hover:opacity-70 cursor-pointer"
                         title={`Remove "${phrase}"`}
                       >
-                        <X className="w-3 h-3" />
+                        <X className="w-3 h-3" strokeWidth={1.75} />
                       </button>
                     </span>
                   ))}
                   {bannedPhrases.length === 0 && (
-                    <span className="text-xs text-[#475569] italic">No banned phrases.</span>
+                    <span className="text-xs text-[#526358]">No banned phrases.</span>
                   )}
                 </div>
               </div>
 
-              {/* Editable Required Disclaimers */}
+              {/* Required Disclaimers */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-[#0F172A]">
-                    Required Disclaimers
+                  <label className="text-xs font-medium text-[#2F4A3A]">
+                    Required disclaimers
                   </label>
-                  <span className="text-[11px] font-mono text-[#475569]">
+                  <span className="text-xs font-mono tabular-nums text-[#526358]">
                     {requiredDisclaimers.length}
                   </span>
                 </div>
-                <form onSubmit={handleAddDisclaimer} className="flex gap-1.5">
+                <form onSubmit={handleAddDisclaimer} className="flex gap-2">
                   <input
                     type="text"
                     value={newDisclaimerInput}
                     onChange={(e) => setNewDisclaimerInput(e.target.value)}
-                    placeholder="Add required disclosure..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md bg-white border border-[#E2E8F0] text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0F766E]"
+                    placeholder="Add disclosure..."
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#FAF6EA] border border-[rgba(47,74,58,0.16)] text-xs text-[#1A2820] placeholder:text-[#7A8A7F] focus:outline-none focus:border-[#2F4A3A] ui-transition"
                   />
                   <button
                     type="submit"
-                    className="px-2 py-1.5 rounded-md bg-[#F8F9FA] hover:bg-[#E2E8F0]/60 border border-[#E2E8F0] text-[#0F172A]"
+                    className="px-2 py-2 rounded-lg bg-[#F3EBD0] hover:bg-[#E7DCBA] border border-[rgba(47,74,58,0.16)] text-[#2F4A3A] ui-transition cursor-pointer"
                     title="Add disclaimer"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-4 h-4" strokeWidth={1.75} />
                   </button>
                 </form>
-                <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                <div className="space-y-2 max-h-44 overflow-y-auto">
                   {requiredDisclaimers.map((disc, idx) => (
                     <div
                       key={idx}
-                      className="flex items-start justify-between gap-2 p-2 rounded-md bg-[#F8F9FA] border border-[#E2E8F0] text-xs text-[#475569] leading-relaxed"
+                      className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-[#F3EBD0]/70 border border-[rgba(47,74,58,0.12)] text-xs text-[#3C4F43] leading-relaxed"
                     >
                       <span>{disc}</span>
                       <button
@@ -1080,211 +1082,205 @@ ${currentAudit.compliantRewrite}
                         onClick={() =>
                           setRequiredDisclaimers((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        className="text-[#94A3B8] hover:text-[#991B1B] shrink-0 mt-0.5"
+                        className="text-[#7A8A7F] hover:text-[#A63A2B] shrink-0 mt-0.5 cursor-pointer"
                         title="Remove disclaimer"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                     </div>
                   ))}
                   {requiredDisclaimers.length === 0 && (
-                    <span className="text-xs text-[#475569] italic">
-                      No mandatory disclaimers.
-                    </span>
+                    <span className="text-xs text-[#526358]">No mandatory disclaimers.</span>
                   )}
                 </div>
               </div>
             </aside>
           )}
 
-          {/* 3 & 4. CENTER DOCUMENT STUDIO + RIGHT AUDIT REPORT */}
-          <div className="flex-1 min-w-0 grid grid-cols-1 xl:grid-cols-12 gap-6 w-full">
-            {/* 3. CENTER MAIN WORKSPACE (DOCUMENT STUDIO) */}
-            <section className="xl:col-span-7 flex flex-col gap-5">
-              <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-                {/* Document Toolbar */}
-                <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3 bg-[#F8F9FA]/60">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-[#0F766E]" />
-                    <h2 className="text-sm font-semibold text-[#0F172A]">Document Studio</h2>
-                  </div>
+          {/* Center Studio + Right Audit Report */}
+          <div className="flex-1 min-w-0 grid grid-cols-1 lg:grid-cols-12 gap-6 w-full">
+            {/* Center: Document Studio & Editorial Redline */}
+            <section className="lg:col-span-7 flex flex-col gap-6">
+              {!focusHighlight && (
+                <div className="bg-[#FAF6EA] border border-[rgba(47,74,58,0.14)] rounded-xl overflow-hidden">
+                  {/* Studio Header */}
+                  <div className="px-6 py-4 border-b border-[rgba(47,74,58,0.12)] flex flex-wrap items-center justify-between gap-3">
+                    <h1 className="font-serif text-xl font-medium text-[#1A2820]">
+                      Document studio
+                    </h1>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      onClick={() => {
-                        setDraftCopy(activePreset.highRiskDraft);
-                        triggerToast(`Loaded high-risk ${activePreset.shortLabel} draft`);
-                      }}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium bg-[#FEF2F2] hover:bg-[#FECACA]/40 text-[#991B1B] border border-[#FECACA] transition-colors"
-                    >
-                      High-Risk Draft
-                    </button>
-                    <button
-                      onClick={() => {
-                        setDraftCopy(activePreset.cleanDraft);
-                        triggerToast(`Loaded compliant ${activePreset.shortLabel} draft`);
-                      }}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium bg-[#F0FDF4] hover:bg-[#BBF7D0]/40 text-[#166534] border border-[#BBF7D0] transition-colors"
-                    >
-                      Compliant Draft
-                    </button>
-                    <button
-                      onClick={() => setDraftCopy('')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white hover:bg-[#F8F9FA] text-[#475569] border border-[#E2E8F0] transition-colors"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      Clear
-                    </button>
-                  </div>
-                </div>
-
-                {/* Editor Body */}
-                <div className="p-5 space-y-4">
-                  <textarea
-                    value={draftCopy}
-                    onChange={(e) => setDraftCopy(e.target.value)}
-                    onKeyDown={(e) => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                        e.preventDefault();
-                        handleRunAudit();
-                      }
-                    }}
-                    rows={9}
-                    placeholder="Paste or draft marketing copy here to audit against active brand guidelines..."
-                    className="w-full p-4 rounded-lg bg-[#F8F9FA] border border-[#E2E8F0] focus:bg-white focus:border-[#0F766E] focus:outline-none text-[15px] leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] resize-y transition-colors"
-                  />
-
-                  {/* PDF Upload Dropzone / Attached File Pill */}
-                  <div>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".pdf,application/pdf"
-                      onChange={(e) => handlePdfFile(e.target.files?.[0])}
-                      className="hidden"
-                    />
-
-                    {pdfAttachment ? (
-                      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#F0FDF4]/60 border border-[#BBF7D0]">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-md bg-white border border-[#BBF7D0] flex items-center justify-center text-[#0F766E] shrink-0">
-                            <Paperclip className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[#0F172A] truncate">
-                              {pdfAttachment.name}
-                            </p>
-                            <p className="text-[11px] font-mono text-[#475569]">
-                              PDF &middot; {formatFileSize(pdfAttachment.size)} &middot; Ready for Gemini native audit
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleRemovePdf}
-                          className="p-1.5 rounded-md text-[#475569] hover:text-[#991B1B] hover:bg-white transition-colors shrink-0"
-                          title="Remove attached PDF"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          setIsDraggingPdf(true);
-                        }}
-                        onDragLeave={() => setIsDraggingPdf(false)}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          setIsDraggingPdf(false);
-                          handlePdfFile(e.dataTransfer.files?.[0]);
-                        }}
-                        onClick={() => fileInputRef.current?.click()}
-                        className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg border border-dashed cursor-pointer transition-colors ${
-                          isDraggingPdf
-                            ? 'bg-[#F0FDFA] border-[#0F766E]'
-                            : 'bg-[#F8F9FA]/70 border-[#CBD5E1] hover:border-[#0F766E] hover:bg-[#F8F9FA]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Upload className="w-4 h-4 text-[#0F766E] shrink-0" />
-                          <div>
-                            <p className="text-xs font-medium text-[#0F172A]">
-                              Attach a PDF document to audit
-                            </p>
-                            <p className="text-[11px] text-[#475569]">
-                              Drag &amp; drop or click to upload (.pdf up to 20 MB)
-                            </p>
-                          </div>
-                        </div>
-                        <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-white border border-[#E2E8F0] text-[#0F172A]">
-                          Browse PDF
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 text-xs font-mono text-[#475569]">
-                      <span>{wordCount} words</span>
-                      <span className="text-[#CBD5E1]">|</span>
-                      <span>{charCount} characters</span>
-                    </div>
-
-                    <button
-                      onClick={handleRunAudit}
-                      disabled={isAuditing || (!draftCopy.trim() && !pdfAttachment)}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-medium bg-[#1E293B] hover:bg-[#0F172A] disabled:opacity-45 text-white transition-colors cursor-pointer"
-                    >
-                      {isAuditing ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>Auditing Copy...</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck className="w-4 h-4 text-teal-400" />
-                          <span>Run Compliance Audit</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Interactive Inline Highlight View */}
-              {currentAudit && (
-                <div className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
-                  <div className="px-5 py-3 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 bg-[#F8F9FA]/60">
-                    <div className="flex items-center gap-2">
-                      <Eye className="w-4 h-4 text-[#0F766E]" />
-                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
-                        Inline Highlight Preview
-                      </h3>
-                    </div>
-                    <div className="flex items-center gap-3 text-[11px] text-[#475569]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-[#FEF2F2] border border-[#FECACA]" />
-                        High Risk
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-[#FFFBEB] border border-[#FDE68A]" />
-                        Warning
-                      </span>
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
-                        onClick={() =>
-                          setEditorMode((m) => (m === 'highlight' ? 'split' : 'highlight'))
-                        }
-                        className="inline-flex items-center gap-1 text-[#0F766E] hover:underline font-medium"
+                        onClick={() => {
+                          setDraftCopy(activePreset.highRiskDraft);
+                          triggerToast(`Loaded high-risk ${activePreset.shortLabel} draft`);
+                        }}
+                        className="px-3 py-1 rounded-lg text-xs font-medium text-[#526358] hover:text-[#A63A2B] hover:bg-[#F9EAE6] border border-[rgba(47,74,58,0.14)] ui-transition cursor-pointer"
                       >
-                        <Edit3 className="w-3 h-3" />
-                        {editorMode === 'highlight' ? 'Standard' : 'Focus'}
+                        High-risk sample
+                      </button>
+                      <button
+                        onClick={() => {
+                          setDraftCopy(activePreset.cleanDraft);
+                          triggerToast(`Loaded compliant ${activePreset.shortLabel} draft`);
+                        }}
+                        className="px-3 py-1 rounded-lg text-xs font-medium text-[#526358] hover:text-[#2F4A3A] hover:bg-[#E6EFE9] border border-[rgba(47,74,58,0.14)] ui-transition cursor-pointer"
+                      >
+                        Compliant sample
+                      </button>
+                      <button
+                        onClick={() => setDraftCopy('')}
+                        className="px-3 py-1 rounded-lg text-xs font-medium text-[#526358] hover:text-[#1A2820] hover:bg-[#F3EBD0] ui-transition cursor-pointer"
+                      >
+                        Clear
                       </button>
                     </div>
                   </div>
 
-                  <div className="p-5 text-[15px] leading-7 text-[#0F172A] whitespace-pre-wrap break-words">
+                  {/* Editor Body */}
+                  <div className="p-6 space-y-4">
+                    <textarea
+                      value={draftCopy}
+                      onChange={(e) => setDraftCopy(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                          e.preventDefault();
+                          handleRunAudit();
+                        }
+                      }}
+                      rows={8}
+                      placeholder="Paste or draft marketing copy to audit against active brand guidelines..."
+                      className="w-full p-4 rounded-lg bg-[#F3EBD0]/65 border border-[rgba(47,74,58,0.16)] focus:bg-[#FFFDF7] focus:border-[#2F4A3A] focus:outline-none text-[15px] leading-relaxed text-[#1A2820] placeholder:text-[#7A8A7F] resize-y ui-transition"
+                    />
+
+                    {/* PDF Upload / Attached File */}
+                    <div>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        onChange={(e) => handlePdfFile(e.target.files?.[0])}
+                        className="hidden"
+                      />
+
+                      {pdfAttachment ? (
+                        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-[#E6EFE9] border border-[#2F4A3A]/25">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Paperclip className="w-4 h-4 text-[#2F4A3A] shrink-0" strokeWidth={1.75} />
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-[#1A2820] truncate">
+                                {pdfAttachment.name}
+                              </p>
+                              <p className="text-xs font-mono text-[#526358]">
+                                PDF &middot; {formatFileSize(pdfAttachment.size)}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleRemovePdf}
+                            className="p-2 rounded-lg text-[#526358] hover:text-[#A63A2B] hover:bg-[#FAF6EA] ui-transition cursor-pointer shrink-0"
+                            title="Remove attached PDF"
+                          >
+                            <X className="w-4 h-4" strokeWidth={1.75} />
+                          </button>
+                        </div>
+                      ) : (
+                        <div
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            setIsDraggingPdf(true);
+                          }}
+                          onDragLeave={() => setIsDraggingPdf(false)}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setIsDraggingPdf(false);
+                            handlePdfFile(e.dataTransfer.files?.[0]);
+                          }}
+                          onClick={() => fileInputRef.current?.click()}
+                          className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg border border-dashed cursor-pointer ui-transition ${
+                            isDraggingPdf
+                              ? 'bg-[#E6EFE9] border-[#2F4A3A]'
+                              : 'bg-[#F3EBD0]/45 border-[rgba(47,74,58,0.24)] hover:border-[#2F4A3A]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <Upload className="w-4 h-4 text-[#2F4A3A] shrink-0" strokeWidth={1.75} />
+                            <div>
+                              <p className="text-xs font-medium text-[#1A2820]">
+                                Attach a PDF to audit
+                              </p>
+                              <p className="text-xs text-[#526358]">
+                                Drag and drop or browse (.pdf up to 20 MB)
+                              </p>
+                            </div>
+                          </div>
+                          <span className="px-3 py-1 rounded-lg text-xs font-medium bg-[#FAF6EA] border border-[rgba(47,74,58,0.2)] text-[#1A2820]">
+                            Browse PDF
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Footer: Word Count & Single Primary Forest CTA (44px tall) */}
+                    <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+                      <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-[#526358]">
+                        <span>{wordCount} words</span>
+                        <span className="text-[rgba(47,74,58,0.3)]">/</span>
+                        <span>{charCount} chars</span>
+                      </div>
+
+                      <button
+                        onClick={handleRunAudit}
+                        disabled={isAuditing || (!draftCopy.trim() && !pdfAttachment)}
+                        className="h-11 inline-flex items-center gap-2 px-6 rounded-lg text-sm font-medium bg-[#2F4A3A] hover:bg-[#243A2D] disabled:opacity-45 text-[#F3EBD0] ui-transition cursor-pointer"
+                      >
+                        {isAuditing ? (
+                          <>
+                            <RefreshCw className="w-4 h-4 animate-spin" strokeWidth={1.75} />
+                            <span>Auditing copy...</span>
+                          </>
+                        ) : (
+                          <span>Run compliance audit</span>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Editorial Redline Proof */}
+              {currentAudit && (
+                <div className="bg-[#FAF6EA] border border-[rgba(47,74,58,0.16)] rounded-xl overflow-hidden">
+                  <div className="px-6 py-4 border-b border-[rgba(47,74,58,0.12)] flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-serif text-lg font-medium text-[#1A2820]">
+                        Redline proof
+                      </h2>
+                      <p className="text-xs text-[#526358]">
+                        Select any underlined phrase to inspect its rule
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-4 text-xs text-[#526358]">
+                      <span className="inline-flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-xs bg-[#A63A2B]" />
+                        High risk
+                      </span>
+                      <span className="inline-flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-xs bg-[#9A5B13]" />
+                        Warning
+                      </span>
+                      <button
+                        onClick={() => setFocusHighlight((prev) => !prev)}
+                        className="text-xs font-medium text-[#2F4A3A] hover:underline cursor-pointer"
+                      >
+                        {focusHighlight ? 'Show editor' : 'Focus view'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-6 text-[16px] leading-8 text-[#1A2820] whitespace-pre-wrap break-words bg-[#FFFDF7]">
                     {highlightedSegments.map((seg, idx) => {
                       if (seg.violationIndex === null) {
                         return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
@@ -1292,16 +1288,16 @@ ${currentAudit.compliantRewrite}
                       const isSelected = selectedViolationIdx === seg.violationIndex;
                       const styleClass =
                         seg.severity === 'HIGH'
-                          ? 'bg-[#FEF2F2] text-[#991B1B] border-b-2 border-[#991B1B]/60 hover:bg-[#FEE2E2]'
-                          : 'bg-[#FFFBEB] text-[#92400E] border-b-2 border-[#92400E]/60 hover:bg-[#FEF3C7]';
+                          ? 'bg-[#F9EAE6] text-[#A63A2B] border-b-2 border-[#A63A2B] hover:bg-[#F3D9D2]'
+                          : 'bg-[#FBF2DF] text-[#9A5B13] border-b-2 border-[#9A5B13] hover:bg-[#F5E4BE]';
 
                       return (
                         <button
                           key={idx}
                           type="button"
                           onClick={() => handleHighlightClick(seg.violationIndex)}
-                          className={`inline px-1 py-0.5 rounded-xs font-medium cursor-pointer transition-all ${styleClass} ${
-                            isSelected ? 'ring-2 ring-[#0F766E]' : ''
+                          className={`inline px-1 py-0.5 rounded-xs font-medium cursor-pointer ui-transition ${styleClass} ${
+                            isSelected ? 'ring-2 ring-[#2F4A3A] ring-offset-1 ring-offset-[#FFFDF7]' : ''
                           }`}
                           title="Click to inspect violation"
                         >
@@ -1314,77 +1310,79 @@ ${currentAudit.compliantRewrite}
               )}
             </section>
 
-            {/* 4. RIGHT PANEL: EXECUTIVE AUDIT REPORT & REMEDIATION */}
-            <section className="xl:col-span-5 flex flex-col gap-5">
-              {/* Compliance Score Card */}
-              <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4">
+            {/* Right: Forest Monolith Scorecard & Remediation */}
+            <section className="lg:col-span-5 flex flex-col gap-6">
+              {/* Focal Moment: Deep Forest Scorecard */}
+              <div className="bg-[#2F4A3A] text-[#F3EBD0] rounded-xl p-6 space-y-6 border border-[#243A2D]">
                 {!currentAudit ? (
-                  <p className="text-sm text-[#475569] text-center py-6">
-                    Run a compliance audit to view executive scoring and remediation.
+                  <p className="text-sm text-[#F3EBD0]/75 py-6">
+                    Run a compliance audit to view scoring and remediation.
                   </p>
                 ) : (
                   <>
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start justify-between gap-4">
                       <div>
-                        <span className="text-xs font-semibold uppercase tracking-wider text-[#475569]">
-                          Compliance Score
+                        <span className="text-xs text-[#F3EBD0]/70">
+                          Compliance score
                         </span>
                         <div className="flex items-baseline gap-2 mt-1">
-                          <span className="text-4xl font-bold tracking-tight text-[#0F172A] font-mono">
+                          <span className="font-serif text-6xl font-normal tracking-tight text-[#F3EBD0] tabular-nums leading-none">
                             {currentAudit.overallScore}
                           </span>
-                          <span className="text-sm text-[#475569] font-mono">/ 100</span>
+                          <span className="text-sm text-[#F3EBD0]/60 font-mono">/ 100</span>
                         </div>
                       </div>
 
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border ${scoreStatus.badgeClass}`}
+                        className={`inline-flex items-center gap-2 px-3 py-1 rounded text-xs font-medium border ${scoreStatus.darkBadge}`}
                       >
                         {scoreStatus.label === 'Compliant' ? (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                         ) : (
-                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.75} />
                         )}
                         {scoreStatus.label}
                       </span>
                     </div>
 
-                    <p className="text-xs text-[#475569] leading-relaxed">
+                    <p className="text-sm text-[#F3EBD0]/85 leading-relaxed">
                       {currentAudit.summary}
                     </p>
 
-                    {/* Crisp Horizontal Progress Bars */}
-                    <div className="space-y-3 pt-2 border-t border-[#E2E8F0]">
+                    {/* Cream-on-Forest Score Bars */}
+                    <div className="space-y-3 pt-4 border-t border-[#F3EBD0]/15">
                       {[
                         {
-                          label: 'Overall Score',
+                          label: 'Overall score',
                           value: currentAudit.overallScore,
-                          barClass: scoreStatus.barClass
+                          barClass: scoreStatus.darkBar
                         },
                         {
-                          label: 'Tone Alignment',
+                          label: 'Tone alignment',
                           value: currentAudit.toneScore,
-                          barClass: 'bg-[#0F766E]'
+                          barClass: 'bg-[#F3EBD0]/90'
                         },
                         {
-                          label: 'Legal Safety',
+                          label: 'Legal safety',
                           value: currentAudit.legalScore,
                           barClass:
                             currentAudit.legalScore >= 80
-                              ? 'bg-[#166534]'
+                              ? 'bg-[#F3EBD0]'
                               : currentAudit.legalScore >= 55
-                              ? 'bg-[#92400E]'
-                              : 'bg-[#991B1B]'
+                              ? 'bg-[#E8C170]'
+                              : 'bg-[#E38B7B]'
                         }
                       ].map((metric) => (
-                        <div key={metric.label} className="space-y-1">
+                        <div key={metric.label} className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
-                            <span className="font-medium text-[#0F172A]">{metric.label}</span>
-                            <span className="font-mono text-[#475569]">{metric.value}%</span>
+                            <span className="text-[#F3EBD0]/85">{metric.label}</span>
+                            <span className="font-mono tabular-nums text-[#F3EBD0]/70">
+                              {metric.value}%
+                            </span>
                           </div>
-                          <div className="h-2 w-full rounded-full bg-[#F1F5F9] overflow-hidden">
+                          <div className="h-1.5 w-full rounded-xs bg-[#F3EBD0]/15 overflow-hidden">
                             <div
-                              className={`h-full rounded-full transition-all duration-500 ${metric.barClass}`}
+                              className={`h-full rounded-xs ui-enter ${metric.barClass}`}
                               style={{ width: `${metric.value}%` }}
                             />
                           </div>
@@ -1392,46 +1390,46 @@ ${currentAudit.compliantRewrite}
                       ))}
                     </div>
 
-                    {/* Export Actions (PDF + Markdown) */}
-                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E2E8F0]">
+                    {/* Export Actions */}
+                    <div className="flex flex-wrap items-center gap-2 pt-4 border-t border-[#F3EBD0]/15">
                       <button
                         onClick={handleExportPdf}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-[#1E293B] hover:bg-[#0F172A] text-white transition-colors cursor-pointer"
+                        className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-[#F3EBD0] hover:bg-[#FAF6EA] text-[#1A2820] ui-transition cursor-pointer"
                       >
-                        <Printer className="w-3.5 h-3.5 text-teal-400" />
-                        <span>Export PDF Report</span>
+                        <Printer className="w-3.5 h-3.5 text-[#2F4A3A]" strokeWidth={1.75} />
+                        <span>Print / PDF report</span>
                       </button>
                       <button
                         onClick={handleExportMarkdown}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white hover:bg-[#F8F9FA] border border-[#E2E8F0] text-[#0F172A] transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-transparent hover:bg-[#F3EBD0]/10 border border-[#F3EBD0]/25 text-[#F3EBD0] ui-transition cursor-pointer"
                       >
-                        <Download className="w-3.5 h-3.5 text-[#475569]" />
-                        <span>Export .md</span>
+                        <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>.md</span>
                       </button>
                     </div>
                   </>
                 )}
               </div>
 
-              {/* Violations & Recommendations */}
+              {/* Violations List */}
               {currentAudit && (
-                <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-3">
+                <div className="bg-[#FAF6EA] border border-[rgba(47,74,58,0.14)] rounded-xl p-6 space-y-4">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
-                      Violations &amp; Recommendations
-                    </h3>
-                    <span className="text-xs font-mono text-[#475569]">
+                    <h2 className="font-serif text-lg font-medium text-[#1A2820]">
+                      Violations &amp; guidance
+                    </h2>
+                    <span className="text-xs font-mono tabular-nums text-[#526358]">
                       {currentAudit.violations.length} found
                     </span>
                   </div>
 
                   {currentAudit.violations.length === 0 ? (
-                    <div className="p-3.5 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-[#166534] text-xs flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <div className="p-4 rounded-lg bg-[#E6EFE9] border border-[#2F4A3A]/20 text-[#2F4A3A] text-xs flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                       <span>No violations detected. Copy is ready for publication.</span>
                     </div>
                   ) : (
-                    <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                    <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
                       {currentAudit.violations.map((v, idx) => {
                         const isSelected = selectedViolationIdx === idx;
                         return (
@@ -1439,30 +1437,30 @@ ${currentAudit.compliantRewrite}
                             key={`${v.phrase}-${idx}`}
                             ref={(el) => (violationRefs.current[idx] = el)}
                             onClick={() => setSelectedViolationIdx(idx)}
-                            className={`p-3 rounded-lg border transition-all cursor-pointer ${
+                            className={`p-3 rounded-lg border ui-transition cursor-pointer ${
                               isSelected
-                                ? 'bg-[#F8F9FA] border-[#0F766E] ring-1 ring-[#0F766E]'
-                                : 'bg-white border-[#E2E8F0] hover:border-[#CBD5E1]'
+                                ? 'bg-[#F3EBD0] border-[#2F4A3A]'
+                                : 'bg-[#FFFDF7] border-[rgba(47,74,58,0.12)] hover:border-[rgba(47,74,58,0.3)]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2 mb-1">
                               <div className="flex items-center gap-2 min-w-0">
                                 <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${getSeverityBadge(
+                                  className={`px-2 py-0.5 rounded text-xs font-medium border ${getSeverityBadge(
                                     v.severity
                                   )}`}
                                 >
-                                  {v.severity}
+                                  {formatSeverityLabel(v.severity)}
                                 </span>
-                                <code className="text-xs font-mono font-semibold text-[#0F172A] truncate">
+                                <code className="text-xs font-mono font-medium text-[#1A2820] truncate">
                                   {v.phrase}
                                 </code>
                               </div>
-                              <span className="text-[11px] text-[#475569] shrink-0">
+                              <span className="text-xs text-[#526358] shrink-0">
                                 {v.category}
                               </span>
                             </div>
-                            <p className="text-xs text-[#475569] leading-relaxed">{v.reason}</p>
+                            <p className="text-xs text-[#3C4F43] leading-relaxed">{v.reason}</p>
                           </div>
                         );
                       })}
@@ -1471,65 +1469,59 @@ ${currentAudit.compliantRewrite}
                 </div>
               )}
 
-              {/* One-Click Compliant Rewrite Card */}
+              {/* Compliant Rewrite */}
               {currentAudit && (
-                <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-3">
+                <div className="bg-[#FAF6EA] border border-[rgba(47,74,58,0.14)] rounded-xl p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Sparkles className="w-4 h-4 text-[#0F766E]" />
-                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
-                        Compliant Rewrite
-                      </h3>
-                    </div>
+                    <h2 className="font-serif text-lg font-medium text-[#1A2820]">
+                      Compliant rewrite
+                    </h2>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       <button
                         onClick={handleCopyRewrite}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white hover:bg-[#F8F9FA] border border-[#E2E8F0] text-[#0F172A] transition-colors"
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium bg-[#FFFDF7] hover:bg-[#F3EBD0] border border-[rgba(47,74,58,0.16)] text-[#1A2820] ui-transition cursor-pointer"
                       >
                         {copiedRewrite ? (
                           <>
-                            <Check className="w-3.5 h-3.5 text-[#166534]" />
-                            <span className="text-[#166534]">Copied</span>
+                            <Check className="w-3.5 h-3.5 text-[#2F4A3A]" strokeWidth={1.75} />
+                            <span className="text-[#2F4A3A]">Copied</span>
                           </>
                         ) : (
                           <>
-                            <Copy className="w-3.5 h-3.5 text-[#475569]" />
-                            <span>Copy Rewrite</span>
+                            <Copy className="w-3.5 h-3.5 text-[#526358]" strokeWidth={1.75} />
+                            <span>Copy</span>
                           </>
                         )}
                       </button>
 
                       <button
                         onClick={handleApplyRewrite}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-[#0F766E] hover:bg-[#115E59] text-white transition-colors"
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-medium bg-[#2F4A3A] hover:bg-[#243A2D] text-[#F3EBD0] ui-transition cursor-pointer"
                       >
-                        <span>Apply to Editor</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        <span>Apply to editor</span>
+                        <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-lg bg-[#F8F9FA] border border-[#E2E8F0] text-xs leading-relaxed text-[#0F172A] whitespace-pre-wrap">
+                  <div className="p-4 rounded-lg bg-[#F3EBD0]/65 border border-[rgba(47,74,58,0.12)] text-xs leading-relaxed text-[#1A2820] whitespace-pre-wrap">
                     {currentAudit.compliantRewrite}
                   </div>
                 </div>
               )}
 
-              {/* Compact Audit History Log */}
+              {/* Audit History */}
               {auditHistory.length > 0 && (
-                <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[#475569]" />
-                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#0F172A]">
-                        Audit History
-                      </h3>
-                    </div>
-                    <span className="text-[11px] text-[#475569]">Click to compare</span>
+                <div className="bg-[#FAF6EA] border border-[rgba(47,74,58,0.14)] rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between px-2">
+                    <h2 className="font-serif text-base font-medium text-[#1A2820]">
+                      Audit history
+                    </h2>
+                    <span className="text-xs text-[#526358]">Click to compare</span>
                   </div>
 
-                  <div className="divide-y divide-[#E2E8F0] max-h-40 overflow-y-auto">
+                  <div className="divide-y divide-[rgba(47,74,58,0.1)] max-h-44 overflow-y-auto">
                     {auditHistory.map((run) => {
                       const isCurrent = currentAudit?.id === run.id;
                       const st = getScoreStatus(run.overallScore, run.violations);
@@ -1540,29 +1532,27 @@ ${currentAudit.compliantRewrite}
                             setCurrentAudit(run);
                             setSelectedViolationIdx(null);
                           }}
-                          className={`w-full py-2 px-2 flex items-center justify-between gap-2 text-left rounded-md transition-colors ${
-                            isCurrent ? 'bg-[#F8F9FA]' : 'hover:bg-[#F8F9FA]/60'
+                          className={`w-full py-2 px-2 flex items-center justify-between gap-2 text-left rounded-lg ui-transition cursor-pointer ${
+                            isCurrent ? 'bg-[#F3EBD0]' : 'hover:bg-[#F3EBD0]/50'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex items-center gap-3 min-w-0">
                             <span
-                              className={`px-1.5 py-0.5 rounded text-xs font-mono font-semibold border ${st.badgeClass}`}
+                              className={`px-2 py-0.5 rounded text-xs font-mono tabular-nums font-medium border ${st.lightBadge}`}
                             >
                               {run.overallScore}
                             </span>
                             <div className="min-w-0">
-                              <div className="text-xs font-medium text-[#0F172A] truncate">
+                              <div className="text-xs font-medium text-[#1A2820] truncate">
                                 {run.presetLabel}
                               </div>
-                              <div className="text-[11px] text-[#475569] font-mono">
+                              <div className="text-xs text-[#526358] font-mono">
                                 {run.timestamp} &middot; {run.violations.length} flags
                               </div>
                             </div>
                           </div>
                           {isCurrent && (
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#0F766E]">
-                              Active
-                            </span>
+                            <span className="text-xs font-medium text-[#2F4A3A]">Active</span>
                           )}
                         </button>
                       );
